@@ -29,6 +29,7 @@
 #include <fcntl.h>
 #include <ftw.h>
 #include <pwd.h>
+#include <pthread.h>
 #include <irislib.h>
 
 #define INITIAL_DELAY      4
@@ -355,6 +356,16 @@ static int parseDebugConfig(char *filename)
 }
 
 
+#ifdef imxdimagic
+/* Play start up sound - IRIS_playAudio blocks until the sound finishes */
+static void *playStartupSound(void *arg)
+{
+    IRIS_playAudio(STARTUP_SOUND, 0);
+    return NULL;
+}
+#endif
+
+
 /* Fire up hub agent */
 static void startHubAgent(void)
 {
@@ -446,8 +457,13 @@ static void startHubAgent(void)
             IRIS_setLedMode("boot-agent");
 
 #ifdef imxdimagic
-            // Play start up sound
-            IRIS_playAudio(STARTUP_SOUND, 0);
+            // Play start up sound in the background so it doesn't hold
+            // up the agent launch
+            pthread_t sound_thread;
+            if (pthread_create(&sound_thread, NULL, playStartupSound,
+                               NULL) == 0) {
+                pthread_detach(sound_thread);
+            }
 #endif
 
             // Run the hub agent as user "agent"
