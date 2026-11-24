@@ -3,18 +3,18 @@ From: Andrew Sorensen <andrew@andrewsorensen.net>
 Date: Thu, 26 Feb 2026 00:51:08 -0800
 Subject: [PATCH 3/3] IMAGIC Hub V3 sound machine driver
 
-Port imx-nau8810 ASoC machine driver to 6.6 API:
+Port imx-nau8810 ASoC machine driver to the 6.18 API:
 - Use component-based DAI links (cpus/codecs/platforms arrays)
-- Replace rtd->codec_dai with asoc_rtd_to_codec(rtd, 0)
+- Replace rtd->codec_dai with snd_soc_rtd_to_codec(rtd, 0)
 - Use CBC_CFC (codec-slave / SSI-master) to avoid BCLK routing issues
 - AUDMUX drives BCLK/FS from SSI out to codec pads
-- Use remove_new callback signature
+- Use the void platform_driver .remove callback
 - Use dev_err_probe for card registration
 
 Upstream-Status: Inappropriate [Arcus hardware specific]
 
 diff --git a/sound/soc/fsl/Kconfig b/sound/soc/fsl/Kconfig
-index 725c530a3..b1fb6ceca 100644
+index c4a00b22b..18390ef2c 100644
 --- a/sound/soc/fsl/Kconfig
 +++ b/sound/soc/fsl/Kconfig
 @@ -307,6 +307,18 @@ config SND_SOC_IMX_SGTL5000
@@ -33,32 +33,32 @@ index 725c530a3..b1fb6ceca 100644
 +	  Say Y if you want to add support for SoC audio on an i.MX board with
 +	  a nau8810 codec.
 +
- config SND_SOC_IMX_SPDIF
- 	tristate "SoC Audio support for i.MX boards with S/PDIF"
- 	select SND_SOC_IMX_PCM_DMA
+ config SND_SOC_FSL_ASOC_CARD
+ 	tristate "Generic ASoC Sound Card with ASRC support"
+ 	depends on OF && I2C
 diff --git a/sound/soc/fsl/Makefile b/sound/soc/fsl/Makefile
-index 8db7e97d0..d4f92e95f 100644
+index d656a9ab5..06ec46688 100644
 --- a/sound/soc/fsl/Makefile
 +++ b/sound/soc/fsl/Makefile
-@@ -69,6 +69,7 @@ obj-$(CONFIG_SND_SOC_IMX_PCM_RPMSG) += imx-pcm-rpmsg.o
- snd-soc-eukrea-tlv320-objs := eukrea-tlv320.o
- snd-soc-imx-es8328-objs := imx-es8328.o
- snd-soc-imx-sgtl5000-objs := imx-sgtl5000.o
-+snd-soc-imx-nau8810-objs := imx-nau8810.o
- snd-soc-imx-spdif-objs := imx-spdif.o
- snd-soc-imx-audmix-objs := imx-audmix.o
- snd-soc-imx-hdmi-objs := imx-hdmi.o
-@@ -78,6 +79,7 @@ snd-soc-imx-card-objs := imx-card.o
+@@ -67,6 +67,7 @@ obj-$(CONFIG_SND_SOC_IMX_PCM_RPMSG) += imx-pcm-rpmsg.o
+ snd-soc-eukrea-tlv320-y := eukrea-tlv320.o
+ snd-soc-imx-es8328-y := imx-es8328.o
+ snd-soc-imx-sgtl5000-y := imx-sgtl5000.o
++snd-soc-imx-nau8810-y := imx-nau8810.o
+ snd-soc-imx-audmix-y := imx-audmix.o
+ snd-soc-imx-hdmi-y := imx-hdmi.o
+ snd-soc-imx-rpmsg-y := imx-rpmsg.o
+@@ -75,6 +76,7 @@ snd-soc-imx-card-y := imx-card.o
  obj-$(CONFIG_SND_SOC_EUKREA_TLV320) += snd-soc-eukrea-tlv320.o
  obj-$(CONFIG_SND_SOC_IMX_ES8328) += snd-soc-imx-es8328.o
  obj-$(CONFIG_SND_SOC_IMX_SGTL5000) += snd-soc-imx-sgtl5000.o
 +obj-$(CONFIG_SND_SOC_IMX_NAU8810) += snd-soc-imx-nau8810.o
- obj-$(CONFIG_SND_SOC_IMX_SPDIF) += snd-soc-imx-spdif.o
  obj-$(CONFIG_SND_SOC_IMX_AUDMIX) += snd-soc-imx-audmix.o
  obj-$(CONFIG_SND_SOC_IMX_HDMI) += snd-soc-imx-hdmi.o
+ obj-$(CONFIG_SND_SOC_IMX_RPMSG) += snd-soc-imx-rpmsg.o
 diff --git a/sound/soc/fsl/imx-nau8810.c b/sound/soc/fsl/imx-nau8810.c
 new file mode 100644
-index 000000000..762434059
+index 000000000..a280046b7
 --- /dev/null
 +++ b/sound/soc/fsl/imx-nau8810.c
 @@ -0,0 +1,341 @@
@@ -98,8 +98,8 @@ index 000000000..762434059
 +			      struct snd_pcm_hw_params *params)
 +{
 +	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-+	struct snd_soc_dai *codec_dai = asoc_rtd_to_codec(rtd, 0);
-+	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
++	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
++	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 +	struct snd_soc_card *card = rtd->card;
 +	struct imx_nau8810_data *data = snd_soc_card_get_drvdata(card);
 +	struct device *dev = card->dev;
@@ -169,7 +169,7 @@ index 000000000..762434059
 +static int imx_hifi_hw_free(struct snd_pcm_substream *substream)
 +{
 +	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-+	struct snd_soc_dai *codec_dai = asoc_rtd_to_codec(rtd, 0);
++	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
 +	struct snd_soc_card *card = rtd->card;
 +	struct imx_nau8810_data *data = snd_soc_card_get_drvdata(card);
 +	bool tx = substream->stream == SNDRV_PCM_STREAM_PLAYBACK;
@@ -198,7 +198,7 @@ index 000000000..762434059
 +	struct device *dev = rtd->card->dev;
 +	int ret;
 +
-+	ret = snd_soc_dai_set_sysclk(asoc_rtd_to_codec(rtd, 0),
++	ret = snd_soc_dai_set_sysclk(snd_soc_rtd_to_codec(rtd, 0),
 +				     NAU8810_SCLK_PLL,
 +				     data->clk_frequency, SND_SOC_CLOCK_IN);
 +	if (ret) {
@@ -395,7 +395,7 @@ index 000000000..762434059
 +		.of_match_table = imx_nau8810_dt_ids,
 +	},
 +	.probe = imx_nau8810_probe,
-+	.remove_new = imx_nau8810_remove,
++	.remove = imx_nau8810_remove,
 +};
 +module_platform_driver(imx_nau8810_driver);
 +

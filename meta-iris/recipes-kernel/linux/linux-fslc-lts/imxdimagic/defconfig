@@ -1,5 +1,5 @@
 #
-# Hub V3 (i.MX6DL IMAGIC) defconfig for linux-fslc-lts 6.6
+# Hub V3 (i.MX6DL IMAGIC) defconfig for linux-fslc-lts 6.18
 # Based on imx_v6_v7_defconfig with Hub V3 customizations.
 #
 CONFIG_KERNEL_LZO=y
@@ -185,6 +185,8 @@ CONFIG_SPI_SPIDEV=y
 
 # GPIO
 CONFIG_GPIO_SYSFS=y
+# irisinit-imxdimagic uses global GPIO numbers via /sys/class/gpio/export
+CONFIG_GPIO_SYSFS_LEGACY=y
 CONFIG_GPIO_MXC=y
 CONFIG_GPIO_PCA953X=y
 CONFIG_GPIO_STMPE=y

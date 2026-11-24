@@ -18,14 +18,11 @@ Signed-off-by: Andrew Sorensen <andrew@andrewsorensen.net>
 
 Upstream-Status: Inappropriate [Arcus hardware specific]
 ---
- sound/soc/codecs/nau8810.c | 3 +++
- 1 file changed, 3 insertions(+)
-
 diff --git a/sound/soc/codecs/nau8810.c b/sound/soc/codecs/nau8810.c
-index 2e8105b46..4f7a9c312 100644
+index 6f432b992..a7f6edf4c 100644
 --- a/sound/soc/codecs/nau8810.c
 +++ b/sound/soc/codecs/nau8810.c
-@@ -713,6 +713,9 @@ static int nau8810_pcm_hw_params(struct snd_pcm_substream *substream,
+@@ -716,6 +716,9 @@ static int nau8810_pcm_hw_params(struct snd_pcm_substream *substream,
  			bclk_div = NAU8810_BCLKDIV_2;
  		else
  			return -EINVAL;
@@ -35,6 +32,3 @@ index 2e8105b46..4f7a9c312 100644
  		regmap_update_bits(nau8810->regmap, NAU8810_REG_CLOCK,
  			NAU8810_BCLKSEL_MASK, bclk_div);
  	}
---
-2.39.5
-

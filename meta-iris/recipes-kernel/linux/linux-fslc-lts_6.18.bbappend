@@ -1,6 +1,6 @@
 FILESEXTRAPATHS:append := "${THISDIR}/linux-fslc-lts"
 
-# Override KBUILD_DEFCONFIG from linux-fslc-lts_6.6.bb so our SRC_URI defconfig is used
+# Override KBUILD_DEFCONFIG from linux-fslc-lts_6.18.bb so our SRC_URI defconfig is used
 KBUILD_DEFCONFIG:imxdimagic = ""
 
 # lzop needed for CONFIG_KERNEL_LZO
