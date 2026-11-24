@@ -78,6 +78,8 @@ SRC_URI = "file://ledctrl.c \
            file://0hourly \
            file://fstrim.cron \
            file://ntpd.cron \
+           file://iris-timestamp \
+           file://timestamp.cron \
            file://reboot_sound.txt \
            file://reset_sound.txt \
            file://profile \
@@ -289,6 +291,10 @@ do_install () {
 
 	# Run ntpd every hour as well
 	install -p -m 4755 ${UNPACKDIR}/ntpd.cron ${D}${sysconfdir}/cron.hourly/ntpd
+
+	# Save the clock every hour; named to run before ntpd, which can block
+	install -p -m 0755 ${UNPACKDIR}/timestamp.cron ${D}${sysconfdir}/cron.hourly/0timestamp
+	install -m 0755 ${UNPACKDIR}/iris-timestamp ${D}${bindir}/
 
 	# Create a link to arp - so it's in "normal" location
 	install -d ${D}/usr/sbin

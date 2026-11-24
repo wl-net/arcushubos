@@ -270,6 +270,11 @@ else
     echo "Current Timestamp: $timeStamp"
 fi
 
+# /data is mounted only now, long after bootmisc.sh tried to restore the
+#  clock from /etc/timestamp, so restore it here before networking and the
+#  agent start (TLS fails with a clock in 1970)
+/usr/bin/iris-timestamp restore
+
 # Create timezone files if they doesn't exist - default to UTC
 if [ ! -e /data/config/timezone ] || [ ! -s /data/config/timezone ]; then
     echo "UTC" > /data/config/timezone

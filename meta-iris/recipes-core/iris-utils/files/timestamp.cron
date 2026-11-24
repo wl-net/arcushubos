@@ -1,0 +1,4 @@
+#!/bin/sh
+# Save the current time hourly so a reboot without NTP still starts with a
+# recent clock (see iris-timestamp)
+exec /usr/bin/iris-timestamp save

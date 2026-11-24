@@ -8,4 +8,4 @@ if [ -e "$NTPD_CONF" ] ; then
     /usr/sbin/ntpd -nqN $(cat "$NTPD_CONF") >> $LOG 2<&1
 else
     /usr/sbin/ntpd -nqN -p 0.north-america.pool.ntp.org -p 1.north-america.pool.ntp.org -p 2.north-america.pool.ntp.org -p 3.north-america.pool.ntp.org >> $LOG 2<&1
-fi
+fi && /usr/bin/iris-timestamp save -f

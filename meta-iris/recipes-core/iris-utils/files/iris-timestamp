@@ -1,0 +1,64 @@
+#!/bin/sh
+#
+# Keep a lower bound for the system clock across reboots.
+#
+# Hub V2 has no RTC, and a V3 whose RTC has lost power comes up with a bogus
+# date too.  Until NTP answers, the clock would sit near 1970, every server
+# certificate looks "not yet valid" and the agent cannot connect.  On networks
+# that block NTP that would be forever.
+#
+#   iris-timestamp restore   move the clock forward to the newest known time
+#                            (the saved timestamp or the image build time);
+#                            never moves it backwards
+#   iris-timestamp save      record the current time, unless it is older than
+#                            what we already know
+#   iris-timestamp save -f   record the current time unconditionally; use only
+#                            right after a successful NTP sync, so a bad saved
+#                            time in the future can be corrected
+#
+# Timestamps are UTC in the same YYYYmmddHHMMSS format OE uses for
+# /etc/timestamp (which is a link to /data/config/timestamp on the hub).
+
+SAVED=/data/config/timestamp
+BUILD=/etc/build-timestamp
+
+# Print the timestamp stored in file $1, or nothing if it is missing or bogus
+read_ts() {
+    local ts=""
+    [ -r "$1" ] && read ts < "$1"
+    case "$ts" in
+        [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9])
+            echo "$ts" ;;
+    esac
+}
+
+now=$(date -u +%Y%m%d%H%M%S)
+saved=$(read_ts $SAVED)
+floor=$(read_ts $BUILD)
+[ -z "$floor" ] && floor=0
+[ -n "$saved" ] && [ "$saved" -gt "$floor" ] && floor=$saved
+
+case "$1" in
+    restore)
+        if [ "$floor" -gt "$now" ]; then
+            # date wants MMDDhhmmYYYY.ss
+            yr=${floor%??????????}
+            sec=${floor#????????????}
+            mid=${floor%??}
+            mid=${mid#????}
+            if date -u ${mid}${yr}.${sec} > /dev/null; then
+                echo "Clock was $now, set forward to $floor (UTC)"
+            fi
+        fi
+        ;;
+    save)
+        if [ "$2" = "-f" ] || [ "$now" -ge "$floor" ]; then
+            [ -d ${SAVED%/*} ] && echo "$now" > $SAVED.tmp && mv $SAVED.tmp $SAVED
+        fi
+        ;;
+    *)
+        echo "usage: $0 restore | save [-f]" >&2
+        exit 1
+        ;;
+esac
+exit 0

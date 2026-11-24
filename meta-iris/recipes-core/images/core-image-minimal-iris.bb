@@ -134,3 +134,11 @@ set_file_links() {
 # We do not want to write a timestamp as we have moved this file to
 #  /data/config/timestamp which doesn't exist when the rootfs is made
 ROOTFS_POSTPROCESS_COMMAND:remove = "rootfs_update_timestamp "
+
+# Record the real build time instead, as the oldest time iris-timestamp will
+#  let the clock start at.  REPRODUCIBLE_TIMESTAMP_ROOTFS is a fixed 2018 date,
+#  which is no use as a lower bound.
+ROOTFS_POSTPROCESS_COMMAND += "set_build_timestamp;"
+set_build_timestamp() {
+	date -u +%Y%m%d%H%M%S > ${IMAGE_ROOTFS}${sysconfdir}/build-timestamp
+}

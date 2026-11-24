@@ -14,6 +14,8 @@ fi
 # Run daemon
 LOG=/var/log/ntpd.log
 echo "Running ntpd due to network up..." >> $LOG
-/usr/sbin/ntpd -nqN -p 0.north-america.pool.ntp.org -p 1.north-america.pool.ntp.org -p 2.north-america.pool.ntp.org -p 3.north-america.pool.ntp.org >> $LOG 2<&1
+if /usr/sbin/ntpd -nqN -p 0.north-america.pool.ntp.org -p 1.north-america.pool.ntp.org -p 2.north-america.pool.ntp.org -p 3.north-america.pool.ntp.org >> $LOG 2<&1; then
+    /usr/bin/iris-timestamp save -f
+fi
 
 exit 0
