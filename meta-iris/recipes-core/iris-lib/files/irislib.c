@@ -302,17 +302,51 @@ int IRIS_copyFile(const char *src, const char *dst)
 }
 #endif
 
+/*
+ * Translate a legacy termios Bxxx code into a baud rate.
+ *
+ * Since glibc 2.42 speed_t is the literal baud rate (B115200 == 115200) and
+ * cfsetospeed/cfsetispeed take it as such.  The prebuilt radio tools
+ * (zigbee_*_flash, zwave_*, ble_ti_prog) were compiled against the old
+ * headers and still pass the encoded constants, e.g. 0x1002 for B115200,
+ * which would otherwise open the port at 4098 baud.  Neither encoded range
+ * (0-15, 0x1001-0x100f) is a real baud rate, so callers passing real rates
+ * are unaffected.  With older glibc the codes are what cfsetospeed expects,
+ * so leave them alone there.
+ */
+static speed_t legacyBaud(int baud) {
+#if B115200 == 115200
+    static const speed_t low[] = {
+        0, 50, 75, 110, 134, 150, 200, 300, 600, 1200, 1800, 2400, 4800,
+        9600, 19200, 38400
+    };
+    static const speed_t high[] = {
+        57600, 115200, 230400, 460800, 500000, 576000, 921600, 1000000,
+        1152000, 1500000, 2000000, 2500000, 3000000, 3500000, 4000000
+    };
+
+    if (baud >= 0 && baud <= 017) {
+        return low[baud];
+    }
+    if (baud >= 0010001 && baud <= 0010017) {
+        return high[baud - 0010001];
+    }
+#endif
+    return baud;
+}
+
 /* Serial port setup */
 void IRIS_initSerialPort(int fd, int baud, int mode) {
     struct termios tty;
+    speed_t speed = legacyBaud(baud);
 
     /* Get current settings */
     memset(&tty, 0, sizeof(tty));
     tcgetattr(fd, &tty);
 
     /* Set baud */
-    cfsetospeed(&tty, baud);
-    cfsetispeed(&tty, baud);
+    cfsetospeed(&tty, speed);
+    cfsetispeed(&tty, speed);
 
     /* Set N8, no parity */
     tty.c_cflag &= ~(PARENB | PARODD);
