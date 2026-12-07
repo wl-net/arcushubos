@@ -28,5 +28,8 @@ do_compile:prepend() {
 # hciattach/hciconfig/hcitool, which we use.
 PACKAGES =+ "${PN}-trace-tools"
 FILES:${PN}-trace-tools = "${bindir}/btmon ${bindir}/hcidump"
+# Keep the package even if a PACKAGECONFIG change stops building both tools,
+# so the dev image that installs it still builds
+ALLOW_EMPTY:${PN}-trace-tools = "1"
 RPROVIDES:${PN}:remove = "bluez-hcidump"
 RPROVIDES:${PN}-trace-tools += "bluez-hcidump"
