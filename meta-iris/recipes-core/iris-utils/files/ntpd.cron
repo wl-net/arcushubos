@@ -3,8 +3,8 @@ LOG=/var/log/ntpd.log
 NTPD_CONF=/tmp/ntpd.conf
 
 echo "Running ntpd: $(date -R)" >> $LOG
-# busybox ntpd -q never gives up if no server answers (e.g. NTP blocked), so
-# bound it; otherwise every hourly run would leave another ntpd behind
+# ntpd -q quits by itself after 10 s without a reply (50 s once one arrives),
+# but slow name lookups stretch that; timeout keeps a hard bound
 # If we have config via DHCP, use it
 if [ -e "$NTPD_CONF" ] ; then
     timeout 60 /usr/sbin/ntpd -nqN $(cat "$NTPD_CONF") >> $LOG 2<&1
