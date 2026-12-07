@@ -22,16 +22,10 @@
 SUMMARY = "Wireless firmware files for use with hub Linux kernel"
 SECTION = "kernel"
 
-# The Realtek firmware and both licence texts come from oe-core's linux-firmware,
-# which is packaged per-device and built from a release tarball. This recipe used
-# to clone the full linux-firmware git history (~10GB) to cherry-pick those same
-# files, and its brcm copies were overwritten by the local ones below anyway.
-RDEPENDS:${PN} = " \
-    linux-firmware-rtl8188 \
-    linux-firmware-rtl8192cu \
-    linux-firmware-rtl-license \
-    linux-firmware-broadcom-license \
-"
+# The Broadcom licence text comes from oe-core's linux-firmware. The Realtek
+# USB Wi-Fi firmware this used to pull in is gone: the fleet has no USB Wi-Fi
+# dongles and the kernels have no Realtek USB Wi-Fi drivers to load it.
+RDEPENDS:${PN} = "linux-firmware-broadcom-license"
 
 # Broadcom AP6181 (43362) support. Upstream linux-firmware has no
 # brcm/brcmfmac43362-sdio.bin any more (it moved to cypress/cyfmac43362-sdio.*),
