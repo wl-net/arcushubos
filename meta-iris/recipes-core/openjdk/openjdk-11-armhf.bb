@@ -63,12 +63,12 @@ do_install() {
 	bbnote "Building custom JDK 11 runtime with jlink..."
 
 	# Use host jlink with the ARM jmods to create a trimmed runtime.
-	# --compress=2 applies ZIP compression to the modules image.
+	# --compress=0: zip-compressed lib/modules won't squash; uncompressed saves ~6 MiB of squashfs.
 	# --vm=client uses the client VM for faster startup (JDK 8 did the same).
 	jlink \
 		--module-path ${BIN_DIR}/jmods \
 		--add-modules ${OPENJDK_MODULES} \
-		--compress=2 \
+		--compress=0 \
 		--vm=client \
 		--no-header-files --no-man-pages \
 		--output ${WORKDIR}/jdk-custom
