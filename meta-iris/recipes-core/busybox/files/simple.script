@@ -98,7 +98,11 @@ case "$1" in
 			echo "$0: Adding NTP server $i"
 			NTP="${NTP}-p $i "
 		    done
-		    /usr/sbin/ntpd -nqN $NTP >> $LOG 2<&1
+		    # busybox ntpd -q never gives up if no server answers, and
+		    # udhcpc waits for this script, so bound it and don't hold up
+		    # the resolv.conf update below
+		    (timeout 60 /usr/sbin/ntpd -nqN $NTP >> $LOG 2<&1 &&
+			/usr/bin/iris-timestamp save -f) &
 		    echo -n "$NTP" > "$NTPD_CONF"
 		fi
 

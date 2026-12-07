@@ -6,15 +6,12 @@ if test "x$IFACE" = xlo ; then
 	exit 0
 fi
 
-# Skip if already running
-if [ -e /var/run/ntpd.pid ]; then
-    exit 0
-fi
-
 # Run daemon
 LOG=/var/log/ntpd.log
 echo "Running ntpd due to network up..." >> $LOG
-if /usr/sbin/ntpd -nqN -p 0.north-america.pool.ntp.org -p 1.north-america.pool.ntp.org -p 2.north-america.pool.ntp.org -p 3.north-america.pool.ntp.org >> $LOG 2<&1; then
+# busybox ntpd -q never gives up if no server answers (e.g. NTP blocked), and
+# this holds up ifup, so bound it
+if timeout 60 /usr/sbin/ntpd -nqN -p 0.north-america.pool.ntp.org -p 1.north-america.pool.ntp.org -p 2.north-america.pool.ntp.org -p 3.north-america.pool.ntp.org >> $LOG 2<&1; then
     /usr/bin/iris-timestamp save -f
 fi
 

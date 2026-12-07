@@ -3,9 +3,11 @@ LOG=/var/log/ntpd.log
 NTPD_CONF=/tmp/ntpd.conf
 
 echo "Running ntpd: $(date -R)" >> $LOG
+# busybox ntpd -q never gives up if no server answers (e.g. NTP blocked), so
+# bound it; otherwise every hourly run would leave another ntpd behind
 # If we have config via DHCP, use it
 if [ -e "$NTPD_CONF" ] ; then
-    /usr/sbin/ntpd -nqN $(cat "$NTPD_CONF") >> $LOG 2<&1
+    timeout 60 /usr/sbin/ntpd -nqN $(cat "$NTPD_CONF") >> $LOG 2<&1
 else
-    /usr/sbin/ntpd -nqN -p 0.north-america.pool.ntp.org -p 1.north-america.pool.ntp.org -p 2.north-america.pool.ntp.org -p 3.north-america.pool.ntp.org >> $LOG 2<&1
+    timeout 60 /usr/sbin/ntpd -nqN -p 0.north-america.pool.ntp.org -p 1.north-america.pool.ntp.org -p 2.north-america.pool.ntp.org -p 3.north-america.pool.ntp.org >> $LOG 2<&1
 fi && /usr/bin/iris-timestamp save -f
