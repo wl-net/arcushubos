@@ -88,7 +88,9 @@ do_install () {
         install -m 0444 ${UNPACKDIR}/arcus-agent-hub.tar.gz ${D}/home/agent/iris-agent-hub
         # Identifies the bundled agent; irisagent reinstalls /data/agent
         # when it differs from the bundle that was last installed
-        sha256sum ${UNPACKDIR}/arcus-agent-hub.tar.gz | cut -d' ' -f1 > ${D}/home/agent/iris-agent-hub.sha256
+        sum=$(sha256sum ${UNPACKDIR}/arcus-agent-hub.tar.gz | cut -d' ' -f1)
+        echo "$sum" | grep -qxE '[0-9a-f]{64}' || bbfatal "bad sha256 for the agent bundle: '$sum'"
+        echo "$sum" > ${D}/home/agent/iris-agent-hub.sha256
         chmod 0444 ${D}/home/agent/iris-agent-hub.sha256
 
         # Replace /home/root/.ssh/authorized_keys with a link to /var/run/..

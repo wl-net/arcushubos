@@ -27,10 +27,10 @@ BUNDLE_MARKER=/data/config/agent-bundle
 # Does agent storage location exist?  If not, install base files
 # Also make sure agent launch script is not null - can happen
 #  if install was corrupted due to power loss
-# Also reinstall when the OS image (and so its bundled agent) has changed
-#  since the agent was installed.  The agent's own OS update path removes
-#  /data/agent, but USB or manual installs don't, and an agent from an older
-#  OS may not even start on this one's JVM.
+# Also reinstall when the agent bundled in this OS image differs from the one
+#  last installed.  The agent's own OS update path removes /data/agent, but
+#  USB or manual installs don't, and an agent from an older OS may not even
+#  start on this one's JVM.
 if [ ! -e /data/agent ] || [ ! -s /data/agent/bin/iris-agent ] || \
    ! cmp -s $BUNDLE_ID $BUNDLE_MARKER; then
 
@@ -39,7 +39,12 @@ if [ ! -e /data/agent ] || [ ! -s /data/agent/bin/iris-agent ] || \
     mkdir -p /data/agent
     chmod 0777 /data/agent
     cd /data/agent
-    tar xf /home/agent/iris-agent-hub
+    if tar xf /home/agent/iris-agent-hub; then
+        installed=1
+    else
+        installed=0
+        echo Hub Agent install failed!
+    fi
 
     # Change file ownership
     chown -R agent .
@@ -64,10 +69,13 @@ if [ ! -e /data/agent ] || [ ! -s /data/agent/bin/iris-agent ] || \
     # Sync filesystem to prevent data loss!!
     sync
 
-    # Record which bundle is installed, only once the files are on disk
-    mkdir -p ${BUNDLE_MARKER%/*}
-    cp $BUNDLE_ID $BUNDLE_MARKER.tmp && mv $BUNDLE_MARKER.tmp $BUNDLE_MARKER
-    sync
+    # Record which bundle is installed, only once the files are on disk;
+    #  after a failed install leave it stale so the next boot tries again
+    if [ $installed = 1 ]; then
+        mkdir -p ${BUNDLE_MARKER%/*}
+        cp $BUNDLE_ID $BUNDLE_MARKER.tmp && mv $BUNDLE_MARKER.tmp $BUNDLE_MARKER
+        sync
+    fi
 
     # Agent install is complete
     echo Hub Agent has synced to filesystem ...
@@ -106,9 +114,7 @@ else
 fi
 chmod 600 /var/run/authorized_keys
 
-
-# Constrain JVM native memory to avoid OOM on 512MB hub
-export JAVA_DBG_OPTS="-XX:ReservedCodeCacheSize=32m -XX:MaxMetaspaceSize=64m -XX:CICompilerCount=1"
+# The agent's baseline JVM options are set by irisagentd (AGENT_JVM_OPTS)
 
 # Launch IRIS Hub agent daemon
 irisagentd

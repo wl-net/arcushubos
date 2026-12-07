@@ -51,7 +51,9 @@
 #endif
 #define HUB_OS_BIN         "hubOS.bin"
 #define HUB_AGENT_BIN      "hubAgent.bin"
-#define HUB_AGENT_CKSUM    "/data/agent/lastAgentCksum.txt"
+/* Outside /data/agent, so reinstalling the bundled agent doesn't make a debug
+   agent on USB look new (its install also wipes /data/iris) */
+#define HUB_AGENT_CKSUM    "/data/config/lastAgentCksum.txt"
 
 /* Agent watchdog configuration */
 #define SOFT_RESET_THRESHOLD   3
@@ -284,19 +286,22 @@ static void clearHostEntries(void)
 
 
 /*
- * Baseline JVM options from the irisagent init script (exported there in
- * JAVA_DBG_OPTS before we start), saved by main() before anything can
- * change the variable.  The agent launcher passes JAVA_DBG_OPTS after its own
- * options, so these limits must survive whether or not a debug cfg exists.
+ * Baseline JVM options, always passed to the agent in JAVA_DBG_OPTS (which the
+ * launcher puts after its own options) whether or not a debug cfg exists.
+ * They are defined here rather than in the init script so agent_start, which
+ * runs irisagentd directly, gets them too.  These two match the Client VM's
+ * defaults today and just pin them; no MaxMetaspaceSize until the agent's
+ * real metaspace use has been measured on a hub, since an OOM there would
+ * crash-loop the agent.
  */
-static char *baseJvmOpts = NULL;
+#define AGENT_JVM_OPTS "-XX:ReservedCodeCacheSize=32m -XX:CICompilerCount=1"
 
 /* Set JAVA_DBG_OPTS to the baseline plus any debug flags; HotSpot takes the
    last value of a repeated option, so debug flags can override the baseline */
 static void setAgentJvmOpts(const char *flags)
 {
     char opts[512];
-    const char *base = baseJvmOpts ? baseJvmOpts : "";
+    const char *base = AGENT_JVM_OPTS;
 
     if (flags == NULL) {
         flags = "";
@@ -642,11 +647,6 @@ int main(int argc, char** argv)
     int i;
 #endif
     time_t lastRestart;
-
-    // Remember the baseline JVM options before a debug cfg can change them
-    if (getenv("JAVA_DBG_OPTS") != NULL) {
-        baseJvmOpts = strdup(getenv("JAVA_DBG_OPTS"));
-    }
 
     // Turn ourselves into a daemon
     daemon(1, 1);
