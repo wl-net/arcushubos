@@ -18,10 +18,21 @@
 
 echo Setting up Hub Agent...
 
+# The agent bundled in this OS image, identified by its checksum (written at
+# build time), and the bundle /data/agent was last installed from.  The marker
+# lives outside /data/agent so agent-only updates (exit 83) don't clear it.
+BUNDLE_ID=/home/agent/iris-agent-hub.sha256
+BUNDLE_MARKER=/data/config/agent-bundle
+
 # Does agent storage location exist?  If not, install base files
 # Also make sure agent launch script is not null - can happen
 #  if install was corrupted due to power loss
-if [ ! -e /data/agent ] || [ ! -s /data/agent/bin/iris-agent ]; then
+# Also reinstall when the OS image (and so its bundled agent) has changed
+#  since the agent was installed.  The agent's own OS update path removes
+#  /data/agent, but USB or manual installs don't, and an agent from an older
+#  OS may not even start on this one's JVM.
+if [ ! -e /data/agent ] || [ ! -s /data/agent/bin/iris-agent ] || \
+   ! cmp -s $BUNDLE_ID $BUNDLE_MARKER; then
 
     # Make agent directory and untar base agent
     rm -rf /data/agent
@@ -51,6 +62,11 @@ if [ ! -e /data/agent ] || [ ! -s /data/agent/bin/iris-agent ]; then
     fi
 
     # Sync filesystem to prevent data loss!!
+    sync
+
+    # Record which bundle is installed, only once the files are on disk
+    mkdir -p ${BUNDLE_MARKER%/*}
+    cp $BUNDLE_ID $BUNDLE_MARKER.tmp && mv $BUNDLE_MARKER.tmp $BUNDLE_MARKER
     sync
 
     # Agent install is complete

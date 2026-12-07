@@ -86,6 +86,10 @@ do_install () {
         # Install hub agent tar file
         install -d ${D}/home/agent
         install -m 0444 ${UNPACKDIR}/arcus-agent-hub.tar.gz ${D}/home/agent/iris-agent-hub
+        # Identifies the bundled agent; irisagent reinstalls /data/agent
+        # when it differs from the bundle that was last installed
+        sha256sum ${UNPACKDIR}/arcus-agent-hub.tar.gz | cut -d' ' -f1 > ${D}/home/agent/iris-agent-hub.sha256
+        chmod 0444 ${D}/home/agent/iris-agent-hub.sha256
 
         # Replace /home/root/.ssh/authorized_keys with a link to /var/run/..
         install -d ${D}/home/root/.ssh
