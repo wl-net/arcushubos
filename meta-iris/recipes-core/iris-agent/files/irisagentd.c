@@ -283,6 +283,33 @@ static void clearHostEntries(void)
 }
 
 
+/*
+ * Baseline JVM options from the irisagent init script (exported there in
+ * JAVA_DBG_OPTS before we start), saved by main() before anything can
+ * change the variable.  The agent launcher passes JAVA_DBG_OPTS after its own
+ * options, so these limits must survive whether or not a debug cfg exists.
+ */
+static char *baseJvmOpts = NULL;
+
+/* Set JAVA_DBG_OPTS to the baseline plus any debug flags; HotSpot takes the
+   last value of a repeated option, so debug flags can override the baseline */
+static void setAgentJvmOpts(const char *flags)
+{
+    char opts[512];
+    const char *base = baseJvmOpts ? baseJvmOpts : "";
+
+    if (flags == NULL) {
+        flags = "";
+    }
+    snprintf(opts, sizeof(opts), "%s%s%s", base,
+             (base[0] && flags[0]) ? " " : "", flags);
+    if (opts[0] != '\0') {
+        setenv("JAVA_DBG_OPTS", opts, 1);
+    } else {
+        unsetenv("JAVA_DBG_OPTS");
+    }
+}
+
 /* Parse agent debug configuration file */
 static int parseDebugConfig(char *filename)
 {
@@ -346,11 +373,7 @@ static int parseDebugConfig(char *filename)
     }
 
     /* Set agent debug flags environment variable if available */
-    if (flags[0] != '\0') {
-        setenv("JAVA_DBG_OPTS", flags, 1);
-    } else {
-        unsetenv("JAVA_DBG_OPTS");
-    }
+    setAgentJvmOpts(flags);
     fclose(f);
     return 0;
 }
@@ -439,7 +462,7 @@ static void startHubAgent(void)
         /* Clear debug info */
     no_cfg:
         syslog(LOG_DEBUG, "No agent debug configuration is present.");
-        unsetenv("JAVA_DBG_OPTS");
+        setAgentJvmOpts(NULL);
         clearHostEntries();
     }
 
@@ -619,6 +642,11 @@ int main(int argc, char** argv)
     int i;
 #endif
     time_t lastRestart;
+
+    // Remember the baseline JVM options before a debug cfg can change them
+    if (getenv("JAVA_DBG_OPTS") != NULL) {
+        baseJvmOpts = strdup(getenv("JAVA_DBG_OPTS"));
+    }
 
     // Turn ourselves into a daemon
     daemon(1, 1);
