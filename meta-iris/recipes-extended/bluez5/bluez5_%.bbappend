@@ -22,3 +22,11 @@ do_compile:prepend() {
     cp ${UNPACKDIR}/bluetooth.init ${UNPACKDIR}/init
 }
 
+# btmon and hcidump are debug tools; split them out of bluez5 so the release
+# image doesn't ship them (the dev image installs this package).  hcidump
+# can't be dropped by configure option: it shares --enable-deprecated with
+# hciattach/hciconfig/hcitool, which we use.
+PACKAGES =+ "${PN}-trace-tools"
+FILES:${PN}-trace-tools = "${bindir}/btmon ${bindir}/hcidump"
+RPROVIDES:${PN}:remove = "bluez-hcidump"
+RPROVIDES:${PN}-trace-tools += "bluez-hcidump"

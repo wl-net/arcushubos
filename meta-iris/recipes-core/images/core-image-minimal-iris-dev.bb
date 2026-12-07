@@ -33,6 +33,8 @@ CORE_IMAGE_EXTRA_INSTALL += " \
     iris-agent \
     ca-certificates \
     tcpdump \
+    strace \
+    ${@bb.utils.contains('DISTRO_FEATURES', 'bluetooth', 'bluez5-trace-tools', '', d)} \
     tzdata-americas \
     cryptodev-module \
     iris-4g \

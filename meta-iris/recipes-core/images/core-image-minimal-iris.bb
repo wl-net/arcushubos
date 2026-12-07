@@ -32,12 +32,10 @@ CORE_IMAGE_EXTRA_INSTALL += " \
     sqlite3 \
     iris-agent \
     ca-certificates \
-    tcpdump \
     tzdata-americas \
     cryptodev-module \
     iris-4g \
     ${OPENJDK_PACKAGE} \
-    strace \
     libxcrypt-compat \
     libstdc++ \
     "
