@@ -45,6 +45,7 @@
    from; the irisagent init script reinstalls /data/agent when they differ */
 #define AGENT_BUNDLE_ID     "/home/agent/iris-agent-hub.sha256"
 #define AGENT_BUNDLE_MARKER DATA_CONFIG_DIR "/agent-bundle"
+#define REINSTALL_RETRY_DELAY 300
 #define STARTUP_SOUND      "/data/agent/conf/sounds/Start_Up.mp3"
 #define ZIGBEE_FW_FILE     "/data/firmware/zigbee-firmware-hwflow.bin"
 
@@ -701,9 +702,11 @@ int main(int argc, char** argv)
     //  the bundled agent back, but keep the agent's data in /data/iris
     if (agentLibsMissing()) {
         syslog(LOG_ERR, "Hub agent libraries are missing - re-installing!");
-        if (installHubAgent(0)) {
-            syslog(LOG_ERR, "Hub agent re-install failed - cannot start!");
-            exit(1);
+        // Nothing restarts irisagentd, so keep trying rather than exit
+        while (installHubAgent(0)) {
+            syslog(LOG_ERR, "Hub agent re-install failed - retrying in %d s",
+                   REINSTALL_RETRY_DELAY);
+            sleep(REINSTALL_RETRY_DELAY);
         }
     }
 

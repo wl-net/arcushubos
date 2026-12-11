@@ -181,34 +181,27 @@ log_kmsg() {
 
 # Check /data partition
 # A reformat wipes the pairing database and provisioning state, so repair
-#  what e2fsck can and only reformat if /data then still won't mount.
+#  what e2fsck can and only reformat if /data then still won't mount.  Use
+#  -y rather than -p: preen mode gives up (exit 8) on a damaged primary
+#  superblock instead of using a backup, and its partial fixes can cost data
+#  that -y alone would recover.  -y is as quick as -p on a clean filesystem.
 #  Nothing has opened the watchdog yet (irisinitd and the agent start
-#  later), so the repair is bounded only to keep a huge fsck from hanging
-#  boot.
+#  later), so the check is bounded only to keep a huge repair from hanging
+#  boot; -k because e2fsck ignores SIGTERM in some passes.
 DATA_DEV=/dev/mmcblk0p8
 DATA_FSCK_TIMEOUT=300
 umount /data 2>/dev/null
-e2fsck -p $DATA_DEV
+timeout -k 30 $DATA_FSCK_TIMEOUT e2fsck -y $DATA_DEV
 fsckResult=$?
-if [ $fsckResult -le 2 ]; then
+if [ $fsckResult -eq 0 ]; then
     echo "Data partition is clean"
-elif [ $fsckResult -eq 127 ]; then
-    log_kmsg "ERROR - e2fsck not found, data partition not checked!"
-elif [ $((fsckResult & 4)) -ne 0 ]; then
-    log_kmsg "ERROR - data partition has errors (e2fsck -p: $fsckResult), repairing..."
-    # -k: e2fsck does not act on SIGTERM in every pass
-    timeout -k 30 $DATA_FSCK_TIMEOUT e2fsck -y $DATA_DEV
-    fsckResult=$?
-    if [ $fsckResult -le 2 ]; then
-        log_kmsg "Repaired data partition (e2fsck -y: $fsckResult)"
-    elif [ $fsckResult -gt 128 ] || [ $((fsckResult & 32)) -ne 0 ]; then
-        # busybox timeout passes on e2fsck's status: killed, or cancelled
-        log_kmsg "ERROR - data partition repair timed out after ${DATA_FSCK_TIMEOUT}s (e2fsck -y: $fsckResult)!"
-    else
-        log_kmsg "ERROR - data partition not fully repaired (e2fsck -y: $fsckResult)!"
-    fi
+elif [ $fsckResult -le 2 ]; then
+    log_kmsg "Repaired data partition (e2fsck: $fsckResult)"
+elif [ $fsckResult -gt 128 ]; then
+    # busybox timeout execs e2fsck, so a timeout shows as killed
+    log_kmsg "ERROR - data partition check killed, timed out after ${DATA_FSCK_TIMEOUT}s? (e2fsck: $fsckResult)"
 else
-    log_kmsg "ERROR - could not check data partition (e2fsck -p: $fsckResult)!"
+    log_kmsg "ERROR - data partition not repaired (e2fsck: $fsckResult)!"
 fi
 if ! mount $DATA_DEV /data; then
     log_kmsg "ERROR - cannot mount data partition!  Will need to reformat..."

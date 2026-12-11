@@ -121,11 +121,13 @@ int main(int argc, char** argv)
         exit(1);
     }
 
-    // We are installed setuid root, but system() runs busybox sh, which
-    //  drops back to the real uid whenever that isn't root - so killall5,
-    //  mkfs etc. would run unprivileged.  Become root for real.
-    if ((geteuid() == 0) && ((setgid(0) != 0) || (setuid(0) != 0))) {
-        fprintf(stderr, "Unable to switch to root: %s\n", strerror(errno));
+    // Only root may do this.  The binary is installed setuid, but busybox sh
+    //  drops to the real uid for our system() commands, so for anyone else
+    //  the reset would only half happen; and becoming root for real would
+    //  let the caller's PATH pick what runs as root.  The reset button
+    //  (irisinitd) runs as root.
+    if (getuid() != 0) {
+        fprintf(stderr, "Factory default must be run as root!\n");
         exit(1);
     }
 
@@ -265,28 +267,38 @@ int main(int argc, char** argv)
         }
         pokeWatchdog();
 
-        // If /data wasn't wiped, leave the radios alone too - defaulting
-        //  them would orphan every device while the hub still looks paired
+        // If /data wasn't wiped and the pairing data is still there, leave
+        //  the radios alone too - defaulting them would orphan every device
+        //  while the hub still looks paired.  But a failed mkfs may already
+        //  have destroyed /data (irisinit will reformat it on boot), and
+        //  then the radios must be defaulted to match.
         if (!formatted) {
-            log_error(unmounted ?
-                      "Unable to reformat data partition - "
-                      "factory default aborted!" :
-                      "Unable to unmount data partition - "
-                      "factory default aborted!");
-            if (unmounted) {
-                mount_data();
+            int intact;
+
+            intact = !unmounted || (!mount_data() &&
+                                    (access(DATA_IRIS_DIR, F_OK) == 0));
+            if (intact) {
+                log_error(unmounted ?
+                          "Unable to reformat data partition - "
+                          "factory default aborted!" :
+                          "Unable to unmount data partition - "
+                          "factory default aborted!");
+                sync();
+                // killall5 has already stopped the agent and the other
+                //  daemons, so reboot rather than leave the hub doing
+                //  nothing; it comes back up still paired
+                sleep(1);
+                reboot(RB_AUTOBOOT);
+                exit(1);
             }
-            sync();
-            // killall5 has already stopped the agent and the other daemons,
-            //  so reboot rather than leave the hub doing nothing; it comes
-            //  back up still paired, with /data and the radios untouched
-            sleep(1);
-            reboot(RB_AUTOBOOT);
-            exit(1);
+            log_error("Unable to reformat data partition, and its data is "
+                      "gone - defaulting radios anyway");
         }
 
         // Remount and restore firmware data
-        if (mount_data()) {
+        if (!formatted) {
+            // Nothing to restore to
+        } else if (mount_data()) {
             fprintf(stderr, "Unable to restore firmware files!\n");
         } else {
             snprintf(cmd, sizeof(cmd), "mkdir -p %s; cp %s* %s",

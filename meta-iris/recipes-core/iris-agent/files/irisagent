@@ -37,6 +37,11 @@ agent_ok=1
 if [ ! -e /data/agent ] || [ ! -s /data/agent/bin/iris-agent ] || \
    ! cmp -s $BUNDLE_ID $BUNDLE_MARKER; then
 
+    # Forget which bundle is installed before deleting it, so an install
+    #  interrupted part-way is redone on the next boot
+    rm -f $BUNDLE_MARKER
+    sync
+
     # Make agent directory and untar base agent
     rm -rf /data/agent
     mkdir -p /data/agent
