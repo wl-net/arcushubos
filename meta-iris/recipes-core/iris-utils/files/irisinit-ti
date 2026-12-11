@@ -172,20 +172,55 @@ flashSize=`expr $flashSize \* 512`
 echo ${flashSize} > /tmp/mfg/config/hwFlashSize
 echo "Flash size: " ${flashSize}
 
+# Log to the console and the kernel log - syslogd is not running yet, so
+#  this is how a message gets into dmesg and /var/log/messages
+log_kmsg() {
+    echo "$*"
+    echo "irisinit: $*" 2>/dev/null > /dev/kmsg
+}
+
 # Check /data partition
+# A reformat wipes the pairing database and provisioning state, so repair
+#  what e2fsck can and only reformat if /data then still won't mount.
+#  Nothing has opened the watchdog yet (irisinitd and the agent start
+#  later), so the repair is bounded only to keep a huge fsck from hanging
+#  boot.
+DATA_DEV=/dev/mmcblk0p8
+DATA_FSCK_TIMEOUT=300
 umount /data 2>/dev/null
-e2fsck -p /dev/mmcblk0p8
-if [ $? -le 2 ]; then
+e2fsck -p $DATA_DEV
+fsckResult=$?
+if [ $fsckResult -le 2 ]; then
     echo "Data partition is clean"
-else
-    echo "ERROR - data partition is not clean!  Will need to reformat..."
-    if mkfs.ext4 -q -F -E stripe-width=4096 -L data /dev/mmcblk0p8; then
-        echo "Formatted data partition" 1>&2
+elif [ $fsckResult -eq 127 ]; then
+    log_kmsg "ERROR - e2fsck not found, data partition not checked!"
+elif [ $((fsckResult & 4)) -ne 0 ]; then
+    log_kmsg "ERROR - data partition has errors (e2fsck -p: $fsckResult), repairing..."
+    # -k: e2fsck does not act on SIGTERM in every pass
+    timeout -k 30 $DATA_FSCK_TIMEOUT e2fsck -y $DATA_DEV
+    fsckResult=$?
+    if [ $fsckResult -le 2 ]; then
+        log_kmsg "Repaired data partition (e2fsck -y: $fsckResult)"
+    elif [ $fsckResult -gt 128 ] || [ $((fsckResult & 32)) -ne 0 ]; then
+        # busybox timeout passes on e2fsck's status: killed, or cancelled
+        log_kmsg "ERROR - data partition repair timed out after ${DATA_FSCK_TIMEOUT}s (e2fsck -y: $fsckResult)!"
     else
-	echo "Could not format data partition!" 1>&2
+        log_kmsg "ERROR - data partition not fully repaired (e2fsck -y: $fsckResult)!"
+    fi
+else
+    log_kmsg "ERROR - could not check data partition (e2fsck -p: $fsckResult)!"
+fi
+if ! mount $DATA_DEV /data; then
+    log_kmsg "ERROR - cannot mount data partition!  Will need to reformat..."
+    if mkfs.ext4 -q -F -E stripe-width=4096 -L data $DATA_DEV; then
+        log_kmsg "Formatted data partition" 1>&2
+    else
+        log_kmsg "Could not format data partition!" 1>&2
+    fi
+    if ! mount $DATA_DEV /data; then
+        log_kmsg "ERROR - cannot mount data partition after reformat!" 1>&2
     fi
 fi
-mount /dev/mmcblk0p8 /data
 
 # Create links to paritions to avoid direct reference to particular
 #  mmcblkxpy in the code

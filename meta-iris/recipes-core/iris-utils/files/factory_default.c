@@ -25,6 +25,7 @@
 #include <sys/types.h>
 #include <sys/mount.h>
 #include <signal.h>
+#include <fcntl.h>
 #include <irislib.h>
 
 // Reformat rather than deleting directories as it is faster
@@ -33,8 +34,11 @@
 // Defines for reformat
 #define TMP_FIRMWARE_DIR    "/tmp/firmware/"
 #define DATA_FIRMWARE_DIR   "/data/firmware/"
-#define REFORMAT_STR        "mkfs.ext4 -q -F -E stripe-width=4096 -L data /dev/data"
+#define DATA_DEV            "/dev/data"
+#define DATA_MOUNT          "/data"
+#define REFORMAT_STR        "mkfs.ext4 -q -F -E stripe-width=4096 -L data " DATA_DEV
 #define UMOUNT_RETRIES      50
+#define REFORMAT_RETRIES    5
 
 
 static void usage(char *name)
@@ -52,6 +56,35 @@ static int file_remove_cb(const char *fpath, const struct stat *sb,
                           int typeflag, struct FTW *ftwbuf)
 {
     return remove(fpath);
+}
+#endif
+
+#ifdef REFORMAT_DATA_PARTITION
+// Report an error to stderr and the kernel log - killall5 has taken out
+//  syslogd by the time we get here, so the kernel log is all that is left
+static void log_error(const char *msg)
+{
+    char line[256];
+    int  fd;
+
+    fprintf(stderr, "%s\n", msg);
+    fd = open("/dev/kmsg", O_WRONLY);
+    if (fd >= 0) {
+        snprintf(line, sizeof(line), "factory_default: %s\n", msg);
+        write(fd, line, strlen(line));
+        close(fd);
+    }
+}
+
+// Mount /data the way irisinit does (by device, as there is no fstab entry)
+static int mount_data(void)
+{
+    if (mount(DATA_DEV, DATA_MOUNT, "ext4", 0, NULL)) {
+        fprintf(stderr, "Unable to mount %s on %s: %s\n", DATA_DEV,
+                DATA_MOUNT, strerror(errno));
+        return -1;
+    }
+    return 0;
 }
 #endif
 
@@ -86,6 +119,19 @@ int main(int argc, char** argv)
         fprintf(stderr, "Error parsing options - exiting!\n");
         usage(argv[0]);
         exit(1);
+    }
+
+    // We are installed setuid root, but system() runs busybox sh, which
+    //  drops back to the real uid whenever that isn't root - so killall5,
+    //  mkfs etc. would run unprivileged.  Become root for real.
+    if ((geteuid() == 0) && ((setgid(0) != 0) || (setuid(0) != 0))) {
+        fprintf(stderr, "Unable to switch to root: %s\n", strerror(errno));
+        exit(1);
+    }
+
+    // Don't let our working directory keep /data busy
+    if (chdir("/")) {
+        fprintf(stderr, "Unable to change to /: %s\n", strerror(errno));
     }
 
     fprintf(stderr, "Performing factory default of hub!\n");
@@ -172,6 +218,8 @@ int main(int argc, char** argv)
     {
         char cmd[128];
         int retries = 0;
+        int unmounted = 0;
+        int formatted = 0;
 
         fprintf(stderr, "Reformating data partition...\n");
 
@@ -192,34 +240,62 @@ int main(int argc, char** argv)
             sleep(5);
             pokeWatchdog();
 
-            // Unmount /data
-            if (!umount("/data")) {
-                // Reformat /data
-                if (system(REFORMAT_STR)) {
-                    fprintf(stderr, "Unable to reformat data partition!\n");
-                    continue;
-                }
-                pokeWatchdog();
-
-                // Remount and restore firmware data
-                snprintf(cmd, sizeof(cmd),"mount /data; mkdir -p %s; cp %s* %s",
-                         DATA_FIRMWARE_DIR, TMP_FIRMWARE_DIR,
-                         DATA_FIRMWARE_DIR);
-                if (system(cmd)) {
-                    fprintf(stderr, "Unable to restore firmware files!\n");
-                }
-                pokeWatchdog();
+            // Unmount /data - EINVAL means it isn't mounted at all
+            if (!umount(DATA_MOUNT) || (errno == EINVAL)) {
+                unmounted = 1;
                 break;
-            } else {
-                // Don't give up easily!
-                if (retries < UMOUNT_RETRIES) {
-                    fprintf(stderr, "Retry /data umount!\n");
-                } else {
-                    fprintf(stderr,
-                            "Unable to unmount and reformat data partition!\n");
-                }
+            }
+
+            // Don't give up easily!
+            if (retries < UMOUNT_RETRIES) {
+                fprintf(stderr, "Retry /data umount!\n");
             }
         }
+
+        // Reformat /data - it is unmounted now, so just retry the mkfs
+        retries = 0;
+        while (unmounted && (retries++ < REFORMAT_RETRIES)) {
+            if (!system(REFORMAT_STR)) {
+                formatted = 1;
+                break;
+            }
+            fprintf(stderr, "Unable to reformat data partition!\n");
+            sleep(1);
+            pokeWatchdog();
+        }
+        pokeWatchdog();
+
+        // If /data wasn't wiped, leave the radios alone too - defaulting
+        //  them would orphan every device while the hub still looks paired
+        if (!formatted) {
+            log_error(unmounted ?
+                      "Unable to reformat data partition - "
+                      "factory default aborted!" :
+                      "Unable to unmount data partition - "
+                      "factory default aborted!");
+            if (unmounted) {
+                mount_data();
+            }
+            sync();
+            // killall5 has already stopped the agent and the other daemons,
+            //  so reboot rather than leave the hub doing nothing; it comes
+            //  back up still paired, with /data and the radios untouched
+            sleep(1);
+            reboot(RB_AUTOBOOT);
+            exit(1);
+        }
+
+        // Remount and restore firmware data
+        if (mount_data()) {
+            fprintf(stderr, "Unable to restore firmware files!\n");
+        } else {
+            snprintf(cmd, sizeof(cmd), "mkdir -p %s; cp %s* %s",
+                     DATA_FIRMWARE_DIR, TMP_FIRMWARE_DIR, DATA_FIRMWARE_DIR);
+            if (system(cmd)) {
+                fprintf(stderr, "Unable to restore firmware files!\n");
+            }
+        }
+        pokeWatchdog();
     }
 #endif
 
