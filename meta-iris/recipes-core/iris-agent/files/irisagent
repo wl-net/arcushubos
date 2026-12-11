@@ -24,6 +24,9 @@ echo Setting up Hub Agent...
 BUNDLE_ID=/home/agent/iris-agent-hub.sha256
 BUNDLE_MARKER=/data/config/agent-bundle
 
+# Cleared when there is no usable /data/agent, so nothing to supervise
+agent_ok=1
+
 # Does agent storage location exist?  If not, install base files
 # Also make sure agent launch script is not null - can happen
 #  if install was corrupted due to power loss
@@ -38,52 +41,62 @@ if [ ! -e /data/agent ] || [ ! -s /data/agent/bin/iris-agent ] || \
     rm -rf /data/agent
     mkdir -p /data/agent
     chmod 0777 /data/agent
-    cd /data/agent
-    if tar xf /home/agent/iris-agent-hub; then
-        installed=1
+    # If /data failed to mount or is read-only the cd fails; don't run the
+    #  tar and chown -R below in / instead
+    if ! cd /data/agent; then
+        echo Hub Agent install failed - cannot use /data/agent!
+        agent_ok=0
     else
-        installed=0
-        echo Hub Agent install failed!
-    fi
+        if tar xf /home/agent/iris-agent-hub; then
+            installed=1
+        else
+            installed=0
+            echo Hub Agent install failed!
+        fi
 
-    # Change file ownership
-    chown -R agent .
-    chgrp -R agent .
+        # Change file ownership
+        chown -R agent .
+        chgrp -R agent .
 
-    # Agent install is complete
-    echo Hub Agent has been installed...
+        # Agent install is complete
+        echo Hub Agent has been installed...
 
-    # If agent data directory is missing, must have been a complete
-    #  factory default
-    if [ ! -e /data/iris ]; then
-        # Create factory_reset file to mark that we have started over
-        touch factory_reset
+        # If agent data directory is missing, must have been a complete
+        #  factory default
+        if [ ! -e /data/iris ]; then
+            # Create factory_reset file to mark that we have started over
+            touch factory_reset
 
-        # Remove any log files that may have been left over from manufacturing
-        rm -f /data/log/messages*
-        rm -f /data/log/dmesg*
-        rm -f /data/zwave_*
-        rm -f /data/mfg_test_report.json
-    fi
+            # Remove any log files that may have been left over from manufacturing
+            rm -f /data/log/messages*
+            rm -f /data/log/dmesg*
+            rm -f /data/zwave_*
+            rm -f /data/mfg_test_report.json
+        fi
 
-    # Sync filesystem to prevent data loss!!
-    sync
-
-    # Record which bundle is installed, only once the files are on disk;
-    #  after a failed install leave it stale so the next boot tries again
-    if [ $installed = 1 ]; then
-        mkdir -p ${BUNDLE_MARKER%/*}
-        cp $BUNDLE_ID $BUNDLE_MARKER.tmp && mv $BUNDLE_MARKER.tmp $BUNDLE_MARKER
+        # Sync filesystem to prevent data loss!!
         sync
-    fi
 
-    # Agent install is complete
-    echo Hub Agent has synced to filesystem ...
+        # Record which bundle is installed, only once the files are on disk;
+        #  after a failed install leave it stale so the next boot tries again
+        if [ $installed = 1 ]; then
+            mkdir -p ${BUNDLE_MARKER%/*}
+            cp $BUNDLE_ID $BUNDLE_MARKER.tmp && mv $BUNDLE_MARKER.tmp $BUNDLE_MARKER
+            sync
+        fi
+
+        # Agent install is complete
+        echo Hub Agent has synced to filesystem ...
+    fi
 else
     # Make sure agent owns this code
-    cd /data/agent
-    chown -R agent .
-    chgrp -R agent .
+    if cd /data/agent; then
+        chown -R agent .
+        chgrp -R agent .
+    else
+        echo Hub Agent setup failed - cannot use /data/agent!
+        agent_ok=0
+    fi
 fi
 
 # Unpack jre libs - no longer doing this to save time...
@@ -116,6 +129,11 @@ chmod 600 /var/run/authorized_keys
 
 # The agent's baseline JVM options are set by irisagentd (AGENT_JVM_OPTS)
 
-# Launch IRIS Hub agent daemon
-irisagentd
+# Launch IRIS Hub agent daemon, if there is an agent for it to supervise
+if [ $agent_ok = 1 ]; then
+    irisagentd
+else
+    echo Hub Agent will not be started!
+    exit 1
+fi
 

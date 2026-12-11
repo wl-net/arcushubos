@@ -27,6 +27,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <fcntl.h>
+#include <dirent.h>
 #include <ftw.h>
 #include <pwd.h>
 #include <pthread.h>
@@ -40,7 +41,10 @@
 #define AGENT_LAST_LOG     "/tmp/hubAgent.last"
 #define COLLECTD_START     "/etc/init.d/collectd start"
 #define AGENT_DEF_TARFILE  "/home/agent/iris-agent-hub"
-#define UNPACK200_BINARY   "/usr/lib/jvm/java-7-openjdk/jre/bin/unpack200"
+/* Identifies the bundled agent, and the bundle /data/agent was last installed
+   from; the irisagent init script reinstalls /data/agent when they differ */
+#define AGENT_BUNDLE_ID     "/home/agent/iris-agent-hub.sha256"
+#define AGENT_BUNDLE_MARKER DATA_CONFIG_DIR "/agent-bundle"
 #define STARTUP_SOUND      "/data/agent/conf/sounds/Start_Up.mp3"
 #define ZIGBEE_FW_FILE     "/data/firmware/zigbee-firmware-hwflow.bin"
 
@@ -124,8 +128,8 @@ void checkForHubUpdates(void)
                            "Error validating debug firmware - using existing.");
                 }
             }
+            pclose(f);
         }
-        pclose(f);
 
         /* Check for device key */
         f = fopen(MAC_ADDR1_FILE, "r");
@@ -220,7 +224,7 @@ void checkForHubUpdates(void)
                     /* Reinstall agent code and set permissions correctly */
                     snprintf(cmd, sizeof(cmd),
                              "rm -rf /data/iris; rm -rf /data/agent/libs;"
-                             " cd /data/agent; chown -R root .;"
+                             " cd /data/agent || exit 1; chown -R root .;"
                              " chgrp -R root .; tar xf %s%s;"
                              " chown -R agent .; chgrp -R agent .",
                              MEDIA_MOUNT_DIR, &filename[1]);
@@ -235,8 +239,8 @@ void checkForHubUpdates(void)
                        "Latest debug Hub agent code is already installed.");
                 }
             }
+            pclose(f);
         }
-        pclose(f);
 
         /* Restore LEDs */
         IRIS_setLedMode(ledMode);
@@ -400,7 +404,7 @@ static void startHubAgent(void)
     char cmd[256];
     pid_t child;
     FILE *f;
-    char hubID[32];
+    char hubID[32] = { 0 };
     char cfgFile[64] = { 0 };
 
 #ifdef imxdimagic
@@ -423,9 +427,11 @@ static void startHubAgent(void)
     snprintf(cmd, sizeof(cmd), "cat %s", HUB_ID_FILE);
     f = popen(cmd, "r");
     if (f) {
-        fscanf(f, "%s", hubID);
+        if (fscanf(f, "%31s", hubID) != 1) {
+            hubID[0] = '\0';
+        }
+        pclose(f);
     }
-    pclose(f);
 
     /* Config file will be named hubID.cfg - e.g LWC-2542.cfg */
     if (hubID[0] != '\0') {
@@ -527,82 +533,96 @@ static int file_chown_cb(const char *fpath, const struct stat *sb,
     if (pwd == NULL) {
         return -1;
     }
-    return chown(fpath, pwd->pw_uid, pwd->pw_gid);
+    return lchown(fpath, pwd->pw_uid, pwd->pw_gid);
 }
 
-/* File unpack200 callback */
-static int file_unpack200_cb(const char *fpath, const struct stat *sb,
-                          int typeflag, struct FTW *ftwbuf)
+/* Is the agent's libs directory missing or empty?  e.g. power was cut during
+   the OS update path's rm -rf /data/agent, which left bin/iris-agent behind */
+static int agentLibsMissing(void)
 {
-    struct passwd *pwd = getpwnam("agent");
-    char filename[256], cmd[512], *p;
+    DIR *d;
+    struct dirent *e;
+    int missing = 1;
 
-    strncpy(filename, fpath, sizeof(filename)-1);
-
-    /* Does file end with .pack.gz? */
-    if ((p = strstr(filename, ".pack.gz")) == NULL) {
-        return 0;
+    d = opendir(AGENT_LIBS_DIR);
+    if (d == NULL) {
+        return 1;
     }
-    *p = '\0';
+    while ((e = readdir(d)) != NULL) {
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) {
+            missing = 0;
+            break;
+        }
+    }
+    closedir(d);
+    return missing;
+}
 
-    /* Remove old jar file */
-    snprintf(cmd, sizeof(cmd), "%s.jar", filename);
-    unlink(cmd);
+/* Create an empty indicator file in the agent directory, which the agent
+   user owns: don't follow or reuse anything planted there */
+static int createAgentFile(const char *path)
+{
+    int fd;
 
-    /* Use unpack200 to unpack file */
-    snprintf(cmd, sizeof(cmd), "%s %s %s.jar",
-             UNPACK200_BINARY, fpath, filename);
-    if (system(cmd)) {
-        syslog(LOG_ERR, "Error unpacking %s.pack.gz\n", filename);
+    fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0666);
+    if (fd < 0) {
+        /* Already there - that's all the agent looks for */
+        return (errno == EEXIST) ? 0 : -1;
+    }
+
+    /* Make sure agent can delete this file */
+    if (fchmod(fd, S_IRUSR|S_IWUSR|S_IRGRP|S_IWGRP|S_IROTH|S_IWOTH)) {
+        int err = errno;
+
+        close(fd);
+        errno = err;
         return -1;
     }
-    /* Remove file only after unpack has completed in case we are rebooted */
-    unlink(fpath);
-    sync();
-
-    /* Make sure agent can access file */
-    snprintf(cmd, sizeof(cmd), "%s.jar", filename);
-    return chown(cmd, pwd->pw_uid, pwd->pw_gid);
+    close(fd);
+    return 0;
 }
 
-/* Factory reset hub agent by deleting current instance and re-installing */
-static void factoryDefaultHubAgent(void)
+/* Re-install /data/agent from the bundled agent; never touches /data/iris */
+static int installHubAgent(int factoryReset)
 {
     char cmd[256];
-    FILE *f;
 
-    /* Agent is no longer running at this point, just delete data, re-install */
+    /* Forget which bundle is installed before deleting it, so if we are
+       interrupted irisagent installs it again on the next boot */
+    if (unlink(AGENT_BUNDLE_MARKER) && (errno != ENOENT)) {
+        syslog(LOG_ERR, "Error removing hub agent bundle marker: %s\n",
+               strerror(errno));
+        return -1;
+    }
+    sync();
+
+    /* Agent is no longer running at this point, just delete, re-install */
     if (nftw(AGENT_ROOT_DIR, file_remove_cb, 64, FTW_DEPTH | FTW_PHYS) != 0) {
         syslog(LOG_ERR, "Error removing hub agent: %s\n", strerror(errno));
-    }
-    if (nftw(DATA_IRIS_DIR, file_remove_cb, 64, FTW_DEPTH | FTW_PHYS) != 0) {
-        syslog(LOG_ERR, "Error removing hub agent data: %s\n", strerror(errno));
     }
     if (mkdir(AGENT_ROOT_DIR, S_IRWXU | S_IRWXG | S_IRWXO)) {
         syslog(LOG_ERR, "Error creating hub agent directory: %s\n",
                strerror(errno));
-        return;
+        return -1;
     }
-    chdir(AGENT_ROOT_DIR);
+    if (chdir(AGENT_ROOT_DIR)) {
+        syslog(LOG_ERR, "Error entering hub agent directory: %s\n",
+               strerror(errno));
+        return -1;
+    }
 
     /* Expand default agent tar file */
     snprintf(cmd, sizeof(cmd), "tar xf %s", AGENT_DEF_TARFILE);
     if (system(cmd)) {
         syslog(LOG_ERR, "Error installing hub agent: %s\n", strerror(errno));
-        return;
+        return -1;
     }
 
     /* Create factory_reset file to mark that we have started over */
-    f = fopen(AGENT_FACTORY_DEFAULT, "w");
-    if (f == NULL) {
+    if (factoryReset && createAgentFile(AGENT_FACTORY_DEFAULT)) {
         syslog(LOG_ERR, "Error creating hub agent factory default file: %s\n",
                strerror(errno));
     }
-    fclose(f);
-
-    /* Make sure agent can delete this file */
-    chmod(AGENT_FACTORY_DEFAULT,
-	  S_IRUSR|S_IWUSR|S_IRGRP|S_IWGRP|S_IROTH|S_IWOTH);
 
     /* Change file ownership */
     if (nftw(AGENT_ROOT_DIR, file_chown_cb, 64, FTW_DEPTH | FTW_PHYS) != 0) {
@@ -610,11 +630,28 @@ static void factoryDefaultHubAgent(void)
                strerror(errno));
     }
 
-    /* Make sure all jar files are unpacked */
-    nftw(AGENT_LIBS_DIR, file_unpack200_cb, 64, FTW_DEPTH | FTW_PHYS);
-
     /* Make sure to sync filesystem! */
     system("sync");
+
+    /* Record which bundle is installed, only once the files are on disk */
+    if (system("mkdir -p " DATA_CONFIG_DIR " && cp " AGENT_BUNDLE_ID " "
+               AGENT_BUNDLE_MARKER ".tmp && mv " AGENT_BUNDLE_MARKER ".tmp "
+               AGENT_BUNDLE_MARKER " && sync")) {
+        syslog(LOG_ERR, "Error saving hub agent bundle marker!");
+    }
+    return 0;
+}
+
+/* Factory reset hub agent by deleting current instance and re-installing */
+static void factoryDefaultHubAgent(void)
+{
+    /* Agent is no longer running at this point, just delete data, re-install */
+    if (nftw(DATA_IRIS_DIR, file_remove_cb, 64, FTW_DEPTH | FTW_PHYS) != 0) {
+        syslog(LOG_ERR, "Error removing hub agent data: %s\n", strerror(errno));
+    }
+    if (installHubAgent(1)) {
+        return;
+    }
 
     syslog(LOG_INFO, "Hub Agent has been factory defaulted!");
 }
@@ -622,18 +659,12 @@ static void factoryDefaultHubAgent(void)
 /* Soft reset hub agent by creating indicator file */
 static void softResetHubAgent(void)
 {
-    FILE *f;
-
     /* Create soft_reset file to mark that we need a reset */
-    f = fopen(AGENT_SOFT_RESET, "w");
-    if (f == NULL) {
+    if (createAgentFile(AGENT_SOFT_RESET)) {
         syslog(LOG_ERR, "Error creating hub agent soft reset file: %s\n",
                strerror(errno));
+        return;
     }
-    fclose(f);
-
-    /* Make sure agent can delete this file */
-    chmod(AGENT_SOFT_RESET, S_IRUSR|S_IWUSR|S_IRGRP|S_IWGRP|S_IROTH|S_IWOTH);
 
     syslog(LOG_INFO, "Signalling Hub Agent to perform soft reset...");
 }
@@ -666,10 +697,14 @@ int main(int argc, char** argv)
     // Check for any debug firmware/agent updates before we start agent
     checkForHubUpdates();
 
-    // Make sure all jar files are unpacked
-    if (nftw(AGENT_LIBS_DIR, file_unpack200_cb, 64, FTW_DEPTH | FTW_PHYS)) {
-        // On error, factory default agent
-        factoryDefaultHubAgent();
+    // An interrupted delete can leave the launcher without its jars; put
+    //  the bundled agent back, but keep the agent's data in /data/iris
+    if (agentLibsMissing()) {
+        syslog(LOG_ERR, "Hub agent libraries are missing - re-installing!");
+        if (installHubAgent(0)) {
+            syslog(LOG_ERR, "Hub agent re-install failed - cannot start!");
+            exit(1);
+        }
     }
 
 #ifdef COLLECTD_NEEDED
