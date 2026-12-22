@@ -50,6 +50,11 @@
 #define GW_CHECK_PERIODIC 300
 #define GW_CHECK_FAIL_MAX 3
 
+/* Check for a link without an address, act when seen twice in a row */
+#define DHCP_CHECK_PERIODIC 30
+#define DHCP_CHECK_FAIL_MAX 2
+#define IFSTATE_FILE "/var/run/ifstate"
+
 /* Delay a bit before starting wifi config thread to avoid notification issues*/
 #define WIFI_CFG_INIT_DELAY       10
 
@@ -832,6 +837,85 @@ static gboolean gwCheck(gpointer data)
         gwRenewInterface("wlan0");
     }
 
+    return TRUE;
+}
+
+/* Is any udhcpc running for this interface?  Look at the processes, as the
+   one-shot requests do not write a pidfile */
+static int isUdhcpcRunning(const char *iface)
+{
+    FILE *f;
+    int  pid, found = 0;
+
+    f = popen("pidof udhcpc", "r");
+    if (f == NULL) {
+        return 0;
+    }
+    while (!found && fscanf(f, "%d", &pid) == 1) {
+        FILE *c;
+        char path[64];
+        char args[512];
+        size_t len, i;
+
+        snprintf(path, sizeof(path), "/proc/%d/cmdline", pid);
+        c = fopen(path, "r");
+        if (c == NULL) {
+            continue;
+        }
+        len = fread(args, 1, sizeof(args) - 1, c);
+        fclose(c);
+        args[len] = '\0';
+
+        /* Arguments are separated by nulls */
+        for (i = 0; i < len; i += strlen(&args[i]) + 1) {
+            if (strcmp(&args[i], iface) == 0) {
+                found = 1;
+                break;
+            }
+        }
+    }
+    pclose(f);
+    return found;
+}
+
+/* Restart DHCP if Ethernet has a link but no address and nothing is trying
+   to get one - ifplugd only acts on link changes, and gwCheck needs a gateway
+   from an earlier lease */
+static int dhcp_check_failures = 0;
+static gboolean dhcpCheck(gpointer data)
+{
+    FILE *f;
+    char primary[16] = ETH_IF;
+
+    /* Leave things alone if wifi is the primary interface, wifi_start
+       handles DHCP there */
+    f = fopen("/tmp/pri_interface", "r");
+    if (f) {
+        fscanf(f, "%15s", primary);
+        fclose(f);
+    }
+
+    if (strcmp(primary, ETH_IF) != 0 || !IRIS_isIntfConnected(ETH_IF) ||
+        IRIS_isIntfIPUp(ETH_IF) || isUdhcpcRunning(ETH_IF)) {
+        dhcp_check_failures = 0;
+        return TRUE;
+    }
+
+    /* Give ifplugd a chance to handle a link that just came up */
+    if (++dhcp_check_failures < DHCP_CHECK_FAIL_MAX) {
+        return TRUE;
+    }
+    dhcp_check_failures = 0;
+
+    /* Need to force this, as ifup does nothing if the interface is still
+       marked as configured.  Run in the background since ifup does not
+       return until there is a lease.  It only marks the interface then, so
+       do that first - otherwise ifdown would not stop this udhcpc if the
+       link drops while it is still waiting */
+    syslog(LOG_ERR, "%s has a link but no address, restarting DHCP", ETH_IF);
+    system("(grep -qs '^" ETH_IF "=' " IFSTATE_FILE " || "
+           "echo " ETH_IF "=" ETH_IF " >> " IFSTATE_FILE "; "
+           "/sbin/ifup -f " ETH_IF ") > /dev/null 2>&1 &");
     return TRUE;
 }
 
@@ -1751,6 +1835,9 @@ int main(int argc, char** argv)
 
     /* Periodically check gateway reachability */
     g_timeout_add_seconds(GW_CHECK_PERIODIC, gwCheck, NULL);
+
+    /* Periodically check that Ethernet has an address */
+    g_timeout_add_seconds(DHCP_CHECK_PERIODIC, dhcpCheck, NULL);
 
     /* For non-release image, need to poke the watchdog - done by the agent
        in release image */
