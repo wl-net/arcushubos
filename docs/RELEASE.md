@@ -28,14 +28,23 @@ Firmware version is defined in `meta-iris/recipes-core/iris-lib/files/irisversio
 Increment `VERSION_BUILD` for each release. The signed output filename is derived from these fields:
 `hubOS_<MAJOR>.<MINOR>.<POINT>.<BUILD>.bin`
 
-Agent version is defined in `meta-iris/recipes-core/iris-agent/iris-agent.bb`:
+### Updating the agent
+
+The agent is bundled in this repository as
+`meta-iris/recipes-core/iris-agent/files/arcus-agent-hub.tar.gz`. arcusplatform builds the whole bundle.
+Point `external_jars_dir` at a directory with the closed `iris2-zigbee-controller-*.jar` and
+`iris2-zwave-controller-*.jar`, which replace the open source controllers:
 
 ```
-AGENT_VERSION="2.13.26-prod"
-SRC_URI[sha256sum] = "66685ff6..."
+cd ../arcusplatform
+./gradlew clean
+./gradlew :agent:arcus-agent:arcus-agent-hub-v2:distTar -Pexternal_jars_dir=/path/to/iris2/jars
+cp agent/arcus-agent/hub-v2/build/distributions/arcus-agent-hub-v2-*.tar.gz \
+   ../arcushubos/meta-iris/recipes-core/iris-agent/files/arcus-agent-hub.tar.gz
 ```
 
-When updating the agent, change `AGENT_VERSION` and the corresponding `sha256sum`.
+Name the arcusplatform tag or commit when committing the new bundle: the agent's own version often stays the
+same between builds.
 
 ## Building
 
@@ -206,7 +215,7 @@ Both release and dev images use the same root password, set in the image recipe 
 
 The hub agent (Java) is separate from the firmware and managed independently:
 
-- **Agent version** is defined in `iris-agent.bb` and bundled into the firmware image at build time
+- **The agent** is `arcus-agent-hub.tar.gz` in the `iris-agent` recipe, bundled into the firmware image at build time
 - **On first boot** (or after `agent_reinstall`), the agent tarball from `/home/agent/iris-agent-hub` is extracted to `/data/agent/`
 - **`fwinstall` does NOT update the agent** — it only updates the OS, kernel, and radio firmware
 - **To force an agent reinstall** after a firmware update:

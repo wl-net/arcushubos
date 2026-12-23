@@ -97,8 +97,8 @@ Edit `VERSION_BUILD` in
 
 ### Updating the agent
 
-Change `AGENT_VERSION` and `SRC_URI[sha256sum]` in
-[meta-iris/recipes-core/iris-agent/iris-agent.bb](meta-iris/recipes-core/iris-agent/iris-agent.bb).
+The agent bundle is built by arcusplatform and copied into the `iris-agent`
+recipe. See [docs/RELEASE.md](docs/RELEASE.md#updating-the-agent).
 
 ### Clean builds
 
